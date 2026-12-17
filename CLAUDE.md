@@ -34,6 +34,11 @@ Leia antes de qualquer tarefa. Atualizado em 28/10/2026.
 - Servidor Node (porta 8790) com WebSocket (`ws`). Salas têm código e token. Os papéis são `cockpit` (operador), `monitor` (cockpit só de leitura, sem token), `saida` (um notebook por idioma, voz do Microsoft Edge) e `telao`.
 - Arquivos principais: `server.js` (salas, rotas, `/saude`), `segmenter.js` (fecha frases estáveis), `translate.js` (Google gratuito, troca de endereço quando um falha e confere o idioma), `public/` (cockpit, saida, telao, inicio).
 - Testes: `cd cabine && npm test`. Teste ponta a ponta: `npm run simular`.
+- **`/demo` (`public/demo.html`, 17/12/2026): cabine de divulgação**, feita para ser filmada com o celular.
+  - Logos da Brain e da BrainLingo. Três colunas coloridas (PT, EN, ES), cada uma com medidor de áudio e a legenda sendo escrita embaixo. No rodapé, os outros idiomas.
+  - Cria uma sala sozinha (pede o código da equipe na VPS) e funciona como cockpit dela.
+  - Só o medidor do idioma original mede som de verdade. Os das traduções são animação que pulsa enquanto o texto é escrito, porque não há voz traduzida nessa tela.
+  - Logos da BrainLingo servidos de `design/logo/brainlingo-escuro.png` e `brainlingo-claro.png`, tirados de `design/brainlingo/BrainLingoPNG.zip`.
 - Preferências de tela já pedidas:
   - nada de tempos ou números de bloco à mostra (ficam em "Detalhes");
   - frases grandes;

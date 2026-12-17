@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cabine ao vivo · BRAIN Audiovisual</title>
+<link rel="icon" type="image/svg+xml" href="/logo/icone.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/cabine.css">
+<style>
+  /* Cabine de divulgação: feita para ser filmada com o celular.
+     Três colunas grandes (PT, EN, ES), cada uma com sua cor, medidor de
+     áudio e a legenda sendo escrita logo abaixo. */
+  :root { --pt: #34C98E; --en: #3FA9F5; --es: #FF7A59; }
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; overflow: hidden;
+    background: radial-gradient(1200px 600px at 50% -10%, #12203A 0%, var(--bg) 60%); }
+
+  header { display: flex; align-items: center; gap: 18px; padding: 14px 28px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .marca { display: flex; align-items: center; gap: 14px; margin-right: auto; }
+  .marca .wm { height: 52px; }
+  .marca .bl { height: 50px; width: auto; padding-left: 16px; border-left: 1px solid var(--line); }
+  .bl-claro { display: none; }
+  :root[data-theme="light"] .bl-escuro { display: none; }
+  :root[data-theme="light"] .bl-claro { display: block; }
+  .marca .tag { display: flex; flex-direction: column; line-height: 1.1; padding-left: 14px; border-left: 1px solid var(--line); }
+  .marca .tag b { font-size: 1.05rem; font-weight: 750; font-variation-settings: "wdth" 115; letter-spacing: .01em; }
+  .marca .tag span { color: var(--muted); font-size: .85rem; }
+  .controles { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .controles label { color: var(--muted); font-size: .8rem; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .controles select { height: 36px; max-width: 220px; }
+  .tc { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 1.05rem; letter-spacing: .04em; color: var(--muted); min-width: 84px; text-align: center; }
+  .tc.on { color: var(--ink); }
+  .icone { width: 36px; height: 36px; padding: 0; }
+
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; padding: 18px 28px 10px; }
+  .col { --c: var(--en); position: relative; display: flex; flex-direction: column; min-height: 0; border-radius: 14px; overflow: hidden;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--c) 13%, var(--panel)) 0%, var(--panel) 38%);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 35%, var(--line)), 0 20px 60px -30px color-mix(in srgb, var(--c) 60%, transparent); }
+  .col::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--c); box-shadow: 0 0 24px var(--c); }
+  .col[data-l="pt-BR"] { --c: var(--pt); } .col[data-l="en-US"] { --c: var(--en); } .col[data-l="es-ES"] { --c: var(--es); }
+
+  .col-top { display: flex; align-items: center; gap: 12px; padding: 18px 20px 6px; }
+  .sigla { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 10px; background: var(--c); color: #061018;
+    font-weight: 800; font-size: 1.1rem; font-variation-settings: "wdth" 120; }
+  .nome { font-size: 1.35rem; font-weight: 750; font-variation-settings: "wdth" 110; }
+  .papel { margin-left: auto; font-size: .72rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; padding: 5px 10px; border-radius: 999px;
+    color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 50%, transparent); }
+  .col.ativa .papel::before { content: "● "; animation: pisca 1.4s infinite; }
+  @keyframes pisca { 50% { opacity: .25; } }
+
+  .medidor { position: relative; margin: 10px 20px 0; height: 120px; }
+  .medidor canvas { width: 100%; height: 100%; display: block; }
+  .nivel { display: flex; align-items: center; gap: 10px; margin: 10px 20px 0; color: var(--muted); font-size: .78rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .nivel .barra { flex: 1; height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+  .nivel .barra i { display: block; height: 100%; width: 0; border-radius: 4px;
+    background: linear-gradient(90deg, var(--c), color-mix(in srgb, var(--c) 40%, #fff)); transition: width .06s linear; }
+  .nivel .db { min-width: 58px; text-align: right; }
+
+  .legenda { flex: 1; min-height: 0; margin: 16px 0 0; padding: 0 22px 22px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22%); mask-image: linear-gradient(to bottom, transparent 0, #000 22%); }
+  .legenda p { margin: 0 0 12px; font-size: clamp(1.15rem, 1.55vw, 1.75rem); line-height: 1.35; font-weight: 560; color: color-mix(in srgb, var(--ink) 55%, transparent); }
+  .legenda p:last-child { color: var(--ink); }
+  .legenda .prov { color: color-mix(in srgb, var(--c) 75%, var(--ink)); }
+  .legenda .cursor { display: inline-block; width: .5em; height: 1.05em; margin-left: 3px; vertical-align: -0.15em; background: var(--c); animation: pisca 1s steps(1) infinite; }
+  .vazio { color: var(--dim); font-size: 1.05rem; }
+
+  footer { padding: 6px 28px 18px; }
+  .outros { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .outros h2 { margin: 0 6px 0 0; font-size: .78rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .outros span { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 8px; font-size: .9rem; font-weight: 600;
+    background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); }
+  .outros span b { font-size: .72rem; color: var(--muted); font-weight: 800; letter-spacing: .06em; }
+  .outros .mais { color: var(--muted); background: transparent; }
+
+  .toast { position: fixed; right: 18px; bottom: 70px; max-width: 380px; padding: 12px 14px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--amber); color: var(--ink); font-size: .9rem; box-shadow: 0 16px 40px -18px rgba(0,0,0,.6); }
+
+  @media (max-width: 900px) {
+    body { overflow: auto; }
+    main { grid-template-columns: 1fr; }
+    .col { min-height: 420px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="marca">
+    <span class="logo3d" style="--s:57px" aria-hidden="true"><span class="logo3d-spin"><img src="/logo/simbolo-escuro.svg" alt="" style="--z:-5;--o:0.16"><img src="/logo/simbolo-escuro.svg" alt="" style="--z:-2.5;--o:0.32"><img src="/logo/simbolo-escuro.svg" alt="" style="--z:0;--o:1"></span></span>
+    <span class="wordmark"><img src="/logo/wordmark-claro.png" alt="BRAIN Audiovisual" class="wm wm-claro"><img src="/logo/wordmark-original.png" alt="BRAIN Audiovisual" class="wm wm-original"></span>
+    <img src="/logo/brainlingo-escuro.png" alt="BrainLingo" class="bl bl-escuro"><img src="/logo/brainlingo-claro.png" alt="BrainLingo" class="bl bl-claro">
+    <span class="tag"><b>Tradução simultânea</b><span>ao vivo, em vários idiomas</span></span>
+  </div>
+  <div class="controles">
+    <span class="chip" id="chipServer">Conectando</span>
+    <label>Fala original
+      <select id="origem">
+        <option value="pt-BR">Português</option>
+        <option value="en-US">Inglês</option>
+        <option value="es-ES">Espanhol</option>
+      </select>
+    </label>
+    <label>Áudio <select id="entrada"><option value="">Padrão do Windows</option></select></label>
+    <span class="tc" id="timecode">00:00:00</span>
+    <button class="btn btn-onair btn-cut" type="button" id="startBtn">Iniciar captação</button>
+    <button class="btn btn-ghost" type="button" id="telaoBtn" title="Abrir o telão">Telão</button>
+    <button class="btn btn-ghost" type="button" id="limparBtn" title="Limpar as legendas">Limpar</button>
+    <button class="btn btn-ghost icone" type="button" id="themeBtn" title="Tema claro ou escuro" aria-label="Tema">◐</button>
+  </div>
+</header>
+
+<main id="colunas"></main>
+
+<footer>
+  <div class="outros">
+    <h2>Outros idiomas</h2>
+    <span><b>FR</b>Francês</span><span><b>DE</b>Alemão</span><span><b>IT</b>Italiano</span><span><b>AR</b>Árabe</span>
+    <span><b>ZH</b>Chinês</span><span><b>JA</b>Japonês</span><span><b>KO</b>Coreano</span><span><b>RU</b>Russo</span>
+    <span><b>HI</b>Hindi</span><span><b>NL</b>Holandês</span><span><b>TR</b>Turco</span><span><b>PL</b>Polonês</span>
+    <span class="mais">e muitos outros</span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const COLUNAS = [['pt-BR', 'PT', 'Português'], ['en-US', 'EN', 'English'], ['es-ES', 'ES', 'Español']];
+  const store = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} },
+  };
+
+  try { if (localStorage.getItem('cabine_tema') === 'light') document.documentElement.dataset.theme = 'light'; } catch (_) {}
+  $('themeBtn').onclick = () => {
+    const light = document.documentElement.dataset.theme !== 'light';
+    if (light) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
+    try { localStorage.setItem('cabine_tema', light ? 'light' : 'dark'); } catch (_) {}
+  };
+
+  // ---------------- Colunas ----------------
+  let origem = store.get('demo_origem') || 'pt-BR';
+  $('origem').value = origem;
+  const col = {};
+  $('colunas').innerHTML = COLUNAS.map(([l, sig, nome]) => `
+    <section class="col" data-l="${l}">
+      <div class="col-top"><span class="sigla">${sig}</span><span class="nome">${nome}</span><span class="papel"></span></div>
+      <div class="medidor"><canvas></canvas></div>
+      <div class="nivel"><span class="barra"><i></i></span><span class="db">-∞ dB</span></div>
+      <div class="legenda"><p class="vazio">Aguardando a fala…</p></div>
+    </section>`).join('');
+  for (const el of document.querySelectorAll('.col')) {
+    const l = el.dataset.l;
+    col[l] = { el, canvas: el.querySelector('canvas'), fill: el.querySelector('.barra i'), db: el.querySelector('.db'), leg: el.querySelector('.legenda'),
+      hist: new Array(96).fill(0), nivel: 0, fila: '', atual: null, falandoAte: 0, fase: Math.random() * 6 };
+  }
+  function papeis() {
+    for (const [l, c] of Object.entries(col)) {
+      c.el.querySelector('.papel').textContent = l === origem ? 'Original' : 'Tradução IA';
+      c.el.classList.toggle('original', l === origem);
+    }
+  }
+  papeis();
+
+  // Legendas: o mais novo embaixo, no máximo algumas linhas na tela
+  function novoParagrafo(c) {
+    c.leg.querySelector('.vazio')?.remove();
+    const p = document.createElement('p');
+    c.leg.appendChild(p);
+    while (c.leg.children.length > 8) c.leg.firstElementChild.remove();
+    return p;
+  }
+  // Original: texto confirmado + provisório (o que o Chrome ainda está ouvindo)
+  let provisorio = null;
+  function mostrarProvisorio(texto) {
+    const c = col[origem];
+    if (!texto) { if (provisorio) { provisorio.remove(); provisorio = null; } return; }
+    if (!provisorio || !provisorio.isConnected) { provisorio = novoParagrafo(c); provisorio.className = 'prov'; }
+    provisorio.innerHTML = esc(texto) + '<span class="cursor"></span>';
+  }
+  function blocoOriginal(texto) {
+    const c = col[origem];
+    if (provisorio) { provisorio.remove(); provisorio = null; }
+    novoParagrafo(c).textContent = texto;
+  }
+  // Tradução: escrita letra a letra, no ritmo de quem está falando
+  function traducao(l, texto) {
+    const c = col[l];
+    if (!c || l === origem) return;
+    c.fila += (c.fila ? ' ' : '') + texto;
+  }
+  setInterval(() => {
+    for (const [l, c] of Object.entries(col)) {
+      if (l === origem || !c.fila) { if (c.atual && !c.fila) { c.atual.querySelector('.cursor')?.remove(); c.atual = null; } continue; }
+      if (!c.atual) { c.atual = novoParagrafo(c); c.atual.innerHTML = '<span class="txt"></span><span class="cursor"></span>'; }
+      const passo = c.fila.length > 160 ? 4 : c.fila.length > 60 ? 2 : 1;
+      const pedaco = c.fila.slice(0, passo);
+      c.fila = c.fila.slice(passo);
+      c.atual.querySelector('.txt').textContent += pedaco;
+      c.falandoAte = Date.now() + 350;
+      // Frase fechada: a próxima começa em outro parágrafo
+      if (/[.!?]\s*$/.test(c.atual.textContent) && c.atual.textContent.length > 90) { c.atual.querySelector('.cursor')?.remove(); c.atual = null; }
+    }
+  }, 38);
+
+  // ---------------- Medidores ----------------
+  let nivelEntrada = 0;
+  function desenhar() {
+    const t = performance.now() / 1000;
+    for (const [l, c] of Object.entries(col)) {
+      let alvo;
+      if (l === origem) alvo = nivelEntrada;
+      else if (Date.now() < c.falandoAte) {
+        // Voz traduzida: envelope de fala (sílabas) seguindo a energia do original
+        const silaba = Math.abs(Math.sin(t * 9.5 + c.fase)) * 0.6 + Math.abs(Math.sin(t * 3.1 + c.fase * 2)) * 0.4;
+        alvo = Math.min(1, (0.25 + silaba * 0.75) * (0.55 + Math.min(1, nivelEntrada * 1.6) * 0.45) * (0.85 + Math.random() * 0.3));
+      } else alvo = 0.015 + Math.random() * 0.02;
+      c.nivel += (alvo - c.nivel) * (alvo > c.nivel ? 0.55 : 0.18);
+      c.hist.push(c.nivel); c.hist.shift();
+      const db = c.nivel > 0.02 ? (20 * Math.log10(c.nivel)).toFixed(0) + ' dB' : '-∞ dB';
+      c.fill.style.width = (c.nivel * 100).toFixed(0) + '%';
+      c.db.textContent = db;
+      c.el.classList.toggle('ativa', c.nivel > 0.12);
+      ondas(c);
+    }
+    requestAnimationFrame(desenhar);
+  }
+  // Barras espelhadas que andam da direita para a esquerda
+  function ondas(c) {
+    const cv = c.canvas, dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const cor = getComputedStyle(c.el).getPropertyValue('--c').trim();
+    const n = c.hist.length, larg = w / n, meio = h / 2;
+    for (let i = 0; i < n; i++) {
+      const v = c.hist[i], alt = Math.max(2, v * (h - 6));
+      g.globalAlpha = 0.25 + 0.75 * (i / n);
+      g.fillStyle = cor;
+      g.fillRect(i * larg + 1, meio - alt / 2, Math.max(1.5, larg - 2.5), alt);
+    }
+    g.globalAlpha = 1;
+  }
+  requestAnimationFrame(desenhar);
+
+  // Entrada de áudio (ex.: "CABLE Output" recebendo o som do Zoom)
+  let ctx, fonte, analisador, stream;
+  async function listarEntradas() {
+    try {
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications');
+      const salvo = store.get('demo_entrada') || '';
+      $('entrada').innerHTML = '<option value="">Padrão do Windows</option>' + devs.map(d => `<option value="${esc(d.deviceId)}">${esc((d.label || 'Entrada').replace(/\s*\(.*\)\s*$/, ''))}</option>`).join('');
+      $('entrada').value = devs.some(d => d.deviceId === salvo) ? salvo : '';
+    } catch (_) {}
+  }
+  async function ligarMedidor() {
+    try {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      const id = $('entrada').value;
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: id ? { exact: id } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      ctx = ctx || new AudioContext();
+      if (fonte) fonte.disconnect();
+      analisador = analisador || Object.assign(ctx.createAnalyser(), { fftSize: 1024 });
+      fonte = ctx.createMediaStreamSource(stream);
+      fonte.connect(analisador);
+      const buf = new Float32Array(analisador.fftSize);
+      (function loop() {
+        if (!analisador) return;
+        analisador.getFloatTimeDomainData(buf);
+        let s = 0; for (const v of buf) s += v * v;
+        nivelEntrada = Math.min(1, Math.sqrt(s / buf.length) * 4.5);
+        requestAnimationFrame(loop);
+      })();
+      listarEntradas();
+    } catch (_) { toast('Sem acesso ao áudio. Libere o microfone no navegador.'); }
+  }
+  $('entrada').onchange = () => { store.set('demo_entrada', $('entrada').value); if (stream) ligarMedidor(); };
+  listarEntradas();
+
+  // ---------------- Servidor e sala ----------------
+  let sala = (new URLSearchParams(location.search).get('sala') || '').toUpperCase();
+  let token = sala ? store.get('cabine_chave_' + sala) : null;
+  let ws, retry = 0, session = null;
+  function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+  function chip(text, cls) { const c = $('chipServer'); c.textContent = text; c.className = 'chip ' + (cls || ''); }
+  let toastTimer = 0;
+  function toast(text) {
+    let t = document.querySelector('.toast');
+    if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+    t.textContent = text;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.remove(), 6000);
+  }
+  // Sem sala própria: cria uma só para a demonstração
+  async function garantirSala() {
+    if (sala && token) return;
+    const info = await (await fetch('/api/info')).json();
+    let key = store.get('cabine_chave_equipe') || '';
+    if (info.requiresKey && !key) key = prompt('Código de acesso da equipe') || '';
+    const r = await fetch('/api/salas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Demonstração', key }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Não foi possível criar a sala.');
+    if (key) store.set('cabine_chave_equipe', key);
+    sala = d.code; token = d.token;
+    store.set('cabine_chave_' + sala, token);
+    history.replaceState(null, '', '/demo?sala=' + sala);
+  }
+  function configurar() {
+    send({ type: 'config', source: origem, targets: COLUNAS.map(c => c[0]).filter(l => l !== origem) });
+  }
+  function conectar() {
+    ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    ws.onopen = () => { retry = 0; send({ type: 'hello', role: 'cockpit', sala, token }); };
+    ws.onclose = () => { chip('Servidor desconectado', 'bad'); setTimeout(conectar, Math.min(4000, 500 + retry++ * 500)); };
+    ws.onmessage = ev => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'welcome') {
+        session = msg.session; chip('Sala ' + msg.room, 'ok');
+        const alvo = COLUNAS.map(c => c[0]).filter(l => l !== origem);
+        if (msg.config.source !== origem || alvo.some(l => !msg.config.targets.includes(l))) configurar();
+      } else if (msg.type === 'block') {
+        blocoOriginal(msg.block.text);
+      } else if (msg.type === 'tr') {
+        if (!msg.item.mergedInto) traducao(msg.lang, msg.item.text);
+      } else if (msg.type === 'error') {
+        chip('Erro na sala', 'bad'); toast(msg.text);
+      }
+    };
+  }
+  $('origem').onchange = () => {
+    origem = $('origem').value; store.set('demo_origem', origem);
+    if (provisorio) { provisorio.remove(); provisorio = null; }
+    papeis(); configurar();
+    if (gravando) { try { rec.abort(); } catch (_) {} }
+  };
+
+  // ---------------- Captação (reconhecimento de voz do Chrome) ----------------
+  // O reconhecimento do Chrome escuta o microfone PADRÃO do Windows: para o
+  // som do Zoom, deixe "CABLE Output" como microfone padrão.
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, gravando = false, run = 0, inicio = 0, ultimo = 0;
+  function iniciarReconhecimento() {
+    rec = new SR();
+    rec.lang = origem; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+    const meu = ++run;
+    let base = 0;
+    rec.onresult = ev => {
+      ultimo = Date.now();
+      const partes = [];
+      let tudoFinal = true;
+      for (let i = base; i < ev.results.length; i++) {
+        partes.push(ev.results[i][0].transcript.trim());
+        if (!ev.results[i].isFinal) tudoFinal = false;
+      }
+      const texto = partes.filter(Boolean).join(' ');
+      if (!texto) return;
+      send({ type: 'stt', utt: `${session}:${meu}:${base}`, text: texto, final: tudoFinal });
+      if (tudoFinal) base = ev.results.length;
+      mostrarProvisorio(tudoFinal ? '' : texto);
+    };
+    rec.onerror = ev => { if (ev.error === 'not-allowed') { toast('O navegador bloqueou o microfone.'); parar(); } };
+    rec.onend = () => { send({ type: 'stt-end' }); if (gravando) setTimeout(() => { if (gravando) iniciarReconhecimento(); }, 60); };
+    try { rec.start(); } catch (_) {}
+  }
+  function parar() {
+    gravando = false;
+    try { rec && rec.stop(); } catch (_) {}
+    send({ type: 'flush' });
+    $('startBtn').textContent = 'Iniciar captação'; $('startBtn').className = 'btn btn-onair btn-cut';
+    $('timecode').classList.remove('on');
+  }
+  $('startBtn').onclick = () => {
+    if (gravando) return parar();
+    if (!SR) return toast('Use o Google Chrome: este navegador não tem reconhecimento de voz.');
+    gravando = true; inicio = inicio || Date.now(); ultimo = Date.now();
+    iniciarReconhecimento();
+    ligarMedidor();
+    $('startBtn').textContent = 'Parar captação'; $('startBtn').className = 'btn btn-stop btn-cut';
+    $('timecode').classList.add('on');
+  };
+  // Se o reconhecimento travar sem avisar (acontece no Chrome), reinicia
+  setInterval(() => {
+    if (gravando && Date.now() - ultimo > 12000 && nivelEntrada > 0.08) { ultimo = Date.now(); try { rec.abort(); } catch (_) {} }
+  }, 2000);
+  setInterval(() => {
+    const s = inicio ? Math.floor((Date.now() - inicio) / 1000) : 0;
+    $('timecode').textContent = [s / 3600, (s % 3600) / 60, s % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+  }, 500);
+
+  $('telaoBtn').onclick = () => sala && window.open(`/telao?sala=${sala}`, 'telao-' + sala);
+  $('limparBtn').onclick = () => {
+    for (const c of Object.values(col)) { c.leg.innerHTML = '<p class="vazio">Aguardando a fala…</p>'; c.fila = ''; c.atual = null; }
+    provisorio = null; inicio = gravando ? Date.now() : 0;
+  };
+
+  garantirSala().then(conectar).catch(e => { chip('Sem sala', 'bad'); toast(e.message); });
+})();
+</script>
+</body>
+</html>
