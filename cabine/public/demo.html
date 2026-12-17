@@ -94,6 +94,7 @@
   </div>
   <div class="controles">
     <span class="chip" id="chipServer">Conectando</span>
+    <span class="chip" id="chipStt">Captação parada</span>
     <label>Fala original
       <select id="origem">
         <option value="pt-BR">Português</option>
@@ -248,13 +249,29 @@
 
   // Entrada de áudio (ex.: "CABLE Output" recebendo o som do Zoom)
   let ctx, fonte, analisador, stream;
+  // O reconhecimento do Chrome só ouve o microfone PADRÃO do Windows. Se a
+  // entrada escolhida aqui for outra, o medidor mexe e nada é transcrito.
+  const nomeCurto = d => (d && d.label || 'Entrada').replace(/^(Padrão|Default|Predeterminado)\s*-\s*/i, '').replace(/\s*\(.*\)\s*$/, '');
+  let padrao = null, entradas = [];
   async function listarEntradas() {
     try {
-      const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications');
+      const todos = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+      const def = todos.find(d => d.deviceId === 'default');
+      entradas = todos.filter(d => d.deviceId !== 'default' && d.deviceId !== 'communications');
+      padrao = (def && entradas.find(d => d.groupId === def.groupId)) || def || null;
       const salvo = store.get('demo_entrada') || '';
-      $('entrada').innerHTML = '<option value="">Padrão do Windows</option>' + devs.map(d => `<option value="${esc(d.deviceId)}">${esc((d.label || 'Entrada').replace(/\s*\(.*\)\s*$/, ''))}</option>`).join('');
-      $('entrada').value = devs.some(d => d.deviceId === salvo) ? salvo : '';
+      $('entrada').innerHTML = `<option value="">Padrão do Windows${padrao && padrao.label ? ' (' + esc(nomeCurto(padrao)) + ')' : ''}</option>` + entradas.map(d => `<option value="${esc(d.deviceId)}">${esc(nomeCurto(d))}</option>`).join('');
+      $('entrada').value = entradas.some(d => d.deviceId === salvo) ? salvo : '';
     } catch (_) {}
+  }
+  function conferirEntrada() {
+    const id = $('entrada').value;
+    if (!id || !padrao || !padrao.label) return true;
+    const escolhida = entradas.find(d => d.deviceId === id);
+    if (!escolhida || escolhida.groupId === padrao.groupId) return true;
+    toast(`A transcrição ouve só o microfone padrão do Windows, que hoje é "${nomeCurto(padrao)}". Para transcrever "${nomeCurto(escolhida)}", deixe essa entrada como padrão em Configurações > Sistema > Som > Entrada e recarregue a página.`);
+    sttChip('Ouvindo: ' + nomeCurto(padrao), 'warn');
+    return false;
   }
   async function ligarMedidor() {
     try {
@@ -285,6 +302,7 @@
   let token = sala ? store.get('cabine_chave_' + sala) : null;
   let ws, retry = 0, session = null;
   function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+  function sttChip(text, cls) { const c = $('chipStt'); c.textContent = text; c.className = 'chip ' + (cls || ''); }
   function chip(text, cls) { const c = $('chipServer'); c.textContent = text; c.className = 'chip ' + (cls || ''); }
   let toastTimer = 0;
   function toast(text) {
@@ -357,11 +375,21 @@
       }
       const texto = partes.filter(Boolean).join(' ');
       if (!texto) return;
+      sttChip('Transcrevendo', 'onair');
       send({ type: 'stt', utt: `${session}:${meu}:${base}`, text: texto, final: tudoFinal });
       if (tudoFinal) base = ev.results.length;
       mostrarProvisorio(tudoFinal ? '' : texto);
     };
-    rec.onerror = ev => { if (ev.error === 'not-allowed') { toast('O navegador bloqueou o microfone.'); parar(); } };
+    rec.onerror = ev => {
+      const motivo = { 'not-allowed': 'O navegador bloqueou o microfone. Libere o acesso no cadeado ao lado do endereço.',
+        'service-not-allowed': 'O navegador não permite o reconhecimento de voz. Use o Google Chrome.',
+        'audio-capture': 'Nenhum microfone padrão no Windows.',
+        'network': 'Sem conexão com o reconhecimento de voz do Google.',
+        'language-not-supported': 'Idioma não aceito pelo reconhecimento.' }[ev.error];
+      if (!motivo) return; // no-speech e aborted acontecem normalmente
+      sttChip('Transcrição: erro', 'bad'); toast(motivo);
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') parar();
+    };
     rec.onend = () => { send({ type: 'stt-end' }); if (gravando) setTimeout(() => { if (gravando) iniciarReconhecimento(); }, 60); };
     try { rec.start(); } catch (_) {}
   }
@@ -369,6 +397,7 @@
     gravando = false;
     try { rec && rec.stop(); } catch (_) {}
     send({ type: 'flush' });
+    sttChip('Captação parada');
     $('startBtn').textContent = 'Iniciar captação'; $('startBtn').className = 'btn btn-onair btn-cut';
     $('timecode').classList.remove('on');
   }
@@ -377,10 +406,24 @@
     if (!SR) return toast('Use o Google Chrome: este navegador não tem reconhecimento de voz.');
     gravando = true; inicio = inicio || Date.now(); ultimo = Date.now();
     iniciarReconhecimento();
-    ligarMedidor();
+    ligarMedidor().then(() => listarEntradas()).then(conferirEntrada);
+    sttChip('Ouvindo…', 'ok');
     $('startBtn').textContent = 'Parar captação'; $('startBtn').className = 'btn btn-stop btn-cut';
     $('timecode').classList.add('on');
   };
+  // Som chegando há 20 s e nada transcrito: quase sempre é o microfone padrão
+  let somDesde = 0, avisou = false;
+  setInterval(() => {
+    if (!gravando) { somDesde = 0; return; }
+    if (nivelEntrada > 0.06 && Date.now() - ultimo > 20000) {
+      somDesde = somDesde || Date.now();
+      if (!avisou && Date.now() - somDesde > 4000) {
+        avisou = true;
+        sttChip('Sem transcrição', 'bad');
+        toast(`O medidor recebe som, mas nada está sendo transcrito. A transcrição ouve só o microfone padrão do Windows${padrao && padrao.label ? ' ("' + nomeCurto(padrao) + '")' : ''}. Confira se é ele que recebe o som do Zoom.`);
+      }
+    } else somDesde = 0;
+  }, 1000);
   // Se o reconhecimento travar sem avisar (acontece no Chrome), reinicia
   setInterval(() => {
     if (gravando && Date.now() - ultimo > 12000 && nivelEntrada > 0.08) { ultimo = Date.now(); try { rec.abort(); } catch (_) {} }
