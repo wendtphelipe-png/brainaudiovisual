@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "BrainLingo - áudios no Vimeo",
+  "version": "1.0",
+  "description": "Cria no Vimeo as faixas de áudio dubladas que o estúdio BrainLingo pede. O arquivo sobe pelo próprio estúdio.",
+  "permissions": ["alarms"],
+  "host_permissions": ["https://vimeo.com/*", "http://127.0.0.1:3050/*"],
+  "background": { "service_worker": "background.js" }
+}

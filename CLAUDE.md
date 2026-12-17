@@ -56,6 +56,11 @@ Leia antes de qualquer tarefa. Atualizado em 28/10/2026.
   - O botão "Abrir estúdio" do Hub só abre http://127.0.0.1:3050.
   - Se precisar ligar à mão: dois cliques em `estudio\INICIAR-ESTUDIO.bat`.
   - O registro do servidor fica em `estudio\dados\servidor.log`.
+- **Segurança para a fila nunca parar** (29/10/2026, depois que o estúdio caiu às 00:03 quando o backup estava lendo `dados/fila.json`):
+  - `ligar-estudio.vbs` abre o `guardiao.js`, que liga o `server.js` e o religa se ele cair (10 s) ou travar (3 min sem responder). Só roda um guardião por vez (porta 3049). Registro em `estudio\guardiao.log`.
+  - `server.js` não cai por erro inesperado (só anota no registro). Salvar arquivos espera se outro programa estiver lendo (`gravar`).
+  - Vídeo que falha volta para a fila sozinho até 2 vezes antes de ficar em vermelho.
+  - Se o estúdio cair, o `trabalho.js` encerra o Whisper e o ffmpeg que tinha aberto, e o vídeo recomeça do zero quando ele voltar.
   - O atalho `brain-estudio://` (`registrar-atalho.ps1`) continua registrado, mas o Chrome não o chamou nos testes, então o Hub não depende dele. O ambiente Python fica em `D:\Projetos\estudio-py` e os modelos em `D:\Projetos\estudio-modelos`, ambos fora do repositório.
 - **Voz clonada** (opção "Voz do próprio professor" na tela, `vozes: 'clonada'`; na linha de comando, `--clonada`):
   - `voz_clonada.py` roda no ambiente `D:\Projetos\estudio-voz-py` (torch 2.7 cu128, o último que suporta a GTX 1070 Ti/sm_61). Os modelos ficam em `D:\Projetos\estudio-modelos` (`hub/` com o MOSS, `MOSS-TTS-Nano/` com o código, `spkrec-ecapa/`).
@@ -63,20 +68,22 @@ Leia antes de qualquer tarefa. Atualizado em 28/10/2026.
   - `gerar`: dubla com a voz da pessoa (**MOSS-TTS-Nano**, Apache-2.0, na placa em float16), **em lotes de até 8 frases da mesma pessoa** (até 900 caracteres por lote, decodificando uma frase por vez; lote maior estourou a memória da placa). Encurta as pausas internas para 0,3 s (sem isso a dublagem atrasava). Uma aula sai em ~1× a duração do vídeo (12 min → 13–16 min; 27 min → 29 min).
   - Se o gerador cair (falta de RAM no PC, que tem 16 GB e o Chrome ocupa ~6 GB), o `motor.js` religa até 3 vezes com as falas que faltam. A fala que falhar mesmo assim sai com a voz do Edge, sem parar a fila. Se o ambiente faltar, o vídeo inteiro sai com o Edge.
   - Motores avaliados e descartados em 28/10/2026: VoxCPM2 (não cabe na placa de 8 GB nem na RAM), OmniVoice (licença não comercial), PocketTTS (pesos com acesso restrito no Hugging Face).
-  - Clonar a voz de um professor exige autorização por escrito dele.
+  - Clonar a voz de um professor exige autorização por escrito dele. Em 28/10/2026 o Phelipe confirmou que todos os professores atuais já autorizaram: não perguntar de novo.
 - **Envio ao Vimeo e conferência** (desde 28/10/2026):
   - Quando um vídeo do Vimeo fica pronto, o `server.js` envia as legendas `PT/EN/ES.vtt` ao vídeo original, uma por vez (API texttracks, `vimeo.enviarLegenda`). Cada legenda fica ativa; depois o estúdio baixa de volta e confere o número de falas.
   - Registro em `estudio/dados/vimeo-envios.json` (o id da faixa que o estúdio criou; ao reenviar, só essa faixa é apagada e trocada).
   - Aba **Conferência** da tela: uma linha por aula da pasta de saída atual, com arquivos no Drive, legendas no Vimeo e áudio no Vimeo. Botões "Enviar pendentes" e "Conferir no Vimeo".
   - Depois de enviar, o estúdio desliga (não apaga) a legenda automática (IA) do Vimeo no idioma original (`*-x-autogen`).
-  - **Áudios por idioma no Vimeo (teste de 28/10/2026, ainda sem solução):**
-    - A rota é `/videos/{id}/versions/{versão}/audiotracks`. O token do estúdio só lê; para criar, é preciso o login do site (JWT de `vimeo.com/_next/jwt`).
-    - Corpo usado: `{language_code, type: 'main', name, upload: {approach: 'gcs', size, mime_type}}`. Depois vem o PUT no link do GCS e o `POST /videos/{id}/upload_attempts/{gcs_uid}/complete`.
-    - Tudo respondeu OK, mas a faixa ficou "in_progress" para sempre.
-    - No site (no navegador do app e no Chrome do Phelipe), o painel faz `GET vimeo.com/api/v3/videos/{id}/versions/1182147807/audiotracks` (200), mas o envio vai para `POST vimeo.com/videos/{id}/versions/1182147807/audiotracks`, **sem o `/api/v3`**, e recebe 404. É defeito do site do Vimeo: o endereço é montado com `new URL("/videos/...", "https://vimeo.com/api/v3")`, que perde o `/api/v3`. Chamado no suporte: #28907962 (28/10/2026).
-    - Corrigindo o endereço na página (trocando `window.URL`), o próprio site cria a faixa e envia o arquivo, mas ela fica "in_progress" do mesmo jeito: o processamento também está quebrado do lado do Vimeo.
-    - A versão 1182147807 que o site usa não existe para a API (que diz que a atual é 1240112991).
-    - As faixas de teste foram apagadas. O próximo passo é levar ao suporte do Vimeo, ou testar em outra aula.
+  - **Áudios por idioma no Vimeo (funcionando desde 28/10/2026, depois que o Vimeo resolveu uma pane; chamado #28907962):**
+    - A rota é `/videos/{id}/versions/{versão}/audiotracks` (versão = `metadata.connections.versions.current_uri`). O token do estúdio só **lê** e **apaga não testado**; criar e finalizar exigem o login do site. Não ler cookies para contornar isso.
+    - **Automático:** a extensão `estudio/extensao-vimeo` (instalada "sem compactação" no Chrome do Phelipe, no perfil logado no Vimeo) pede `GET /api/audios/tarefas` ao estúdio a cada minuto, cria/finaliza/apaga as faixas com o login do site e devolve em `POST /api/audios/resultado`. O estúdio sobe o MP3 direto para o link do GCS (`vimeo.enviarGcs`) e confere o processamento pelo token (`vimeo.audios`). Estado em `vimeo-envios.json` → `audios[PT|EN|ES]`. A aba Conferência mostra o estado de cada áudio e se a extensão está em contato. Só o Chrome precisa estar aberto (não precisa de aba do Vimeo).
+    - Manual (como foi feito antes da extensão), numa página `vimeo.com/manage/videos/...` pelo Claude in Chrome:
+      1. Na página: JWT de `fetch('/_next/viewer').jwt`; `POST https://vimeo.com/api/v3/<versão>/audiotracks` com `Authorization: jwt ...` e o corpo `{language_code, type: 'main', name, upload: {approach: 'gcs', size, mime_type: 'audio/mpeg'}}`. Guarda `gcs_uid` no `sessionStorage`.
+      2. A página envia um formulário (navegação normal, não fetch) para o receptor local `estudio/receptor-audio.js` (`127.0.0.1:8799`) com os links do GCS e os caminhos dos MP3. O receptor faz o PUT direto do PC (sem limite de tamanho, ~3 s por 30 MB) e devolve a página ao Vimeo (303). Fetch ou iframe para 127.0.0.1 são bloqueados pelo Chrome.
+      3. De volta na página: `POST /api/v3/videos/{id}/upload_attempts/{gcs_uid}/complete` com `{title: ''}`. Processa em ~1 min.
+    - Sobe só os 2 idiomas que não são o original. Faixas antigas (dublagens de maio) do mesmo idioma são apagadas **depois** que a nova fica "complete" (autorizado pelo Phelipe em 28/10/2026).
+    - Para conferir as faixas de todas as aulas prontas: `node estudio/conferir-audios.js`.
+    - Em 28/10/2026 as 6 primeiras aulas refeitas ficaram com as 2 faixas novas cada.
   - Em 28/10/2026 as 108 aulas do histórico foram refeitas com a voz clonada, 1 por vez, em `G:\Meu Drive\BR.AIN Dublagens - Voz clonada`.
 - **O disco D: (HD antigo) está com setores defeituosos** (28/10/2026). O estúdio, os ambientes Python e os modelos estão nele. A saída vai para o Drive, então o resultado de cada aula fica seguro.
 - **Na nuvem o estúdio não roda** (não tem placa de vídeo, Drive G: nem token). Lá dá para editar o código; para testar, peça ao Phelipe que rode no PC.
@@ -92,7 +99,11 @@ Leia antes de qualquer tarefa. Atualizado em 28/10/2026.
 
 ## Pendências e ideias combinadas
 - Estúdio:
-  - automatizar o envio dos áudios EN/ES ao Vimeo pelo site (sem API pública);
+  - **Desde 31/10/2026 o estúdio salva em `D:\Projetos\BR.AIN Dublagens`** (não mais no `G:\Meu Drive`, cuja cópia enchia o C:). As 108 aulas antigas (Neuropelveologia) continuam no G:; como a Conferência só mostra aulas da pasta de saída atual, elas saem da tela (para vê-las, trocar a saída de volta para `G:\Meu Drive\BR.AIN Dublagens`). Não apagar nada do G: sem perguntar.
+  - **Envio para o Drive pronto, mas PAUSADO** (Drive sem espaço até o Phelipe pagar): `D:\Projetos\_ferramentas\enviar-dublagens.ps1` (rclone copy para `gdrive:BR.AIN Dublagens`, nunca apaga). Só roda se existir `D:\Projetos\_ferramentas\enviar-dublagens.LIGADO`. Quando ele der o ok: criar esse arquivo, rodar o script uma vez e agendar (ex.: a cada hora). O backup noturno também falha com o Drive cheio.
+  - Fila de 31/10/2026: curso **EndometrioseOnline** (53 aulas, pastas 01 a 06 Mod + 1 solta).
+  - 31/10/2026 18:53: o Phelipe reiniciou o PC e, durante o desligamento, o Windows recusou abrir processos (código 3221225794 = 0xC0000142); o estúdio marcou 42 aulas como erro em 1 segundo. Corrigido: processo que morre no primeiro minuto volta para a fila sem gastar tentativa e a fila espera 2 minutos (`esperarAte`). Vale a partir do próximo reinício do estúdio (o que está rodando foi ligado às 18:55).
+  - Memória virtual: o `python.exe` chegou a ~31 GB de memória virtual e derrubou transcrições (código 1) em aulas longas de cirurgia ao vivo. Pagefile atual `C:\pagefile.sys 8192 16384` (limite total ~32 GB). Pedido ao Phelipe: aumentar o máximo para 24576 se o C: tiver espaço;
   - depois, o mesmo para o YouTube;
   - Vimeo com o inglês como áudio padrão: não há opção documentada. A ideia é gerar o vídeo com o inglês como áudio principal e usar "Substituir vídeo", com o português como faixa extra. Testar antes em UMA aula (legendas e faixas continuam?);
   - não usar a voz clonada na cabine ao vivo (aumenta o atraso). Para o atraso da cabine, o caminho é ajustar `cabine/segmenter.js`.

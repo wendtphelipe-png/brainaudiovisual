@@ -6,6 +6,13 @@
 //   envia  {gpu:'devolver'} → libera a placa para o próximo vídeo
 //   envia  {log|progresso|titulo|idioma|arquivo|fim|erro}
 const { processar } = require('./motor');
+const { spawn } = require('child_process');
+
+// Se o estúdio cair, este vídeo vai recomeçar quando ele voltar: encerra este
+// processo e tudo o que ele abriu (Whisper, ffmpeg) para não prender a placa.
+process.on('disconnect', () => {
+  spawn('taskkill', ['/PID', String(process.pid), '/T', '/F'], { windowsHide: true });
+});
 
 function pedirGpu() {
   return new Promise(resolve => {

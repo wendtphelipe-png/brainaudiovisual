@@ -36,11 +36,25 @@ try {
 
 // Histórico: todo vídeo que já ficou pronto alguma vez, para não entrar
 // na fila de novo sem querer. "Refazer" tira o vídeo do histórico.
+// Grava em .tmp e troca pelo arquivo. Se outro programa estiver lendo o
+// arquivo (o backup da meia-noite, por exemplo), o Windows recusa a troca:
+// tenta de novo por alguns segundos e, se não der, só avisa no registro.
+function gravar(arq, texto) {
+  fs.writeFileSync(arq + '.tmp', texto, 'utf8');
+  for (let i = 0; i < 20; i++) {
+    try { return fs.renameSync(arq + '.tmp', arq); }
+    catch (e) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
+  console.error(`Não consegui salvar ${path.basename(arq)} agora (arquivo em uso). Salvo na próxima vez.`);
+}
+
 let historico = {};
 try { historico = JSON.parse(fs.readFileSync(ARQ_HIST, 'utf8')); } catch { /* vazio */ }
 function salvarHistorico() {
-  fs.writeFileSync(ARQ_HIST + '.tmp', JSON.stringify(historico, null, 1), 'utf8');
-  fs.renameSync(ARQ_HIST + '.tmp', ARQ_HIST);
+  gravar(ARQ_HIST, JSON.stringify(historico, null, 1));
 }
 
 // Identidade de um vídeo, igual não importa como o link foi colado
@@ -60,9 +74,7 @@ let salvarTimer = null;
 function salvar() {
   clearTimeout(salvarTimer);
   salvarTimer = setTimeout(() => {
-    const tmp = ARQ_FILA + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(estado), 'utf8');
-    fs.renameSync(tmp, ARQ_FILA);
+    gravar(ARQ_FILA, JSON.stringify(estado));
   }, 300);
 }
 
@@ -95,8 +107,13 @@ function devolverGpu(id) {
 
 // ---------- fila ----------
 
+// Quando o próprio PC falha (desligando, sem memória para abrir programas),
+// todos os vídeos que começam morrem na hora. Nesse caso o vídeo volta para a
+// fila sem gastar tentativa e a fila espera 2 minutos antes de começar outro.
+let esperarAte = 0;
 function agendar() {
   if (estado.config.pausado) return;
+  if (Date.now() < esperarAte) return;
   const rodando = estado.fila.filter(i => i.estado === 'processando').length;
   let vagas = estado.config.simultaneos - rodando;
   for (const it of estado.fila) {
@@ -130,17 +147,24 @@ function iniciar(it) {
     } else if (m.erro) {
       Object.assign(it, { estado: 'erro', erro: m.erro, fim: Date.now() });
       addLog(it, 'Erro: ' + m.erro);
+      tentarDeNovo(it);
     }
     salvar();
   });
   p.on('exit', code => {
     processos.delete(it.id);
     devolverGpu(it.id);
-    if (it.estado === 'processando') {
+    if (it.estado === 'processando' && !it.cancelando && Date.now() - it.inicio < 60000) {
+      Object.assign(it, { estado: 'aguardando', etapa: 'Na fila (o PC recusou abrir o processo)', progresso: 0, arquivos: [] });
+      addLog(it, `O processo não conseguiu nem começar (código ${code}). Voltou para a fila; a fila espera 2 minutos.`);
+      esperarAte = Date.now() + 2 * 60 * 1000;
+      setTimeout(agendar, 2 * 60 * 1000 + 1000);
+    } else if (it.estado === 'processando') {
       Object.assign(it, it.cancelando
         ? { estado: 'cancelado', etapa: 'Cancelado', fim: Date.now() }
         : { estado: 'erro', erro: `O processo parou inesperadamente (código ${code}).`, fim: Date.now() });
       addLog(it, it.estado === 'cancelado' ? 'Cancelado' : it.erro);
+      tentarDeNovo(it);
     }
     delete it.cancelando;
     salvar();
@@ -149,6 +173,16 @@ function iniciar(it) {
   p.send({ job: { id: it.id, origem: it.origem, titulo: it.tituloFixo || undefined, vozes: estado.config.vozes } });
   it.voz = ['ambas', 'clonada'].includes(estado.config.vozes) ? estado.config.vozes : null;
   salvar();
+}
+
+// Falhas costumam ser passageiras (internet, Vimeo, memória): o vídeo volta
+// para a fila sozinho até 2 vezes antes de ficar em vermelho.
+const TENTATIVAS = 2;
+function tentarDeNovo(it) {
+  if (it.estado !== 'erro' || (it.tentativas || 0) >= TENTATIVAS) return;
+  it.tentativas = (it.tentativas || 0) + 1;
+  Object.assign(it, { estado: 'aguardando', etapa: `Tentando de novo (${it.tentativas}ª vez)`, progresso: 0, arquivos: [] });
+  addLog(it, `Voltou para a fila sozinho (tentativa ${it.tentativas} de ${TENTATIVAS})`);
 }
 
 function cancelar(it) {
@@ -300,8 +334,7 @@ async function videosVimeo(token, ref) {
 let enviosVimeo = {};
 try { enviosVimeo = JSON.parse(fs.readFileSync(ARQ_VIMEO_ENV, 'utf8')); } catch { /* vazio */ }
 function salvarEnvios() {
-  fs.writeFileSync(ARQ_VIMEO_ENV + '.tmp', JSON.stringify(enviosVimeo, null, 1), 'utf8');
-  fs.renameSync(ARQ_VIMEO_ENV + '.tmp', ARQ_VIMEO_ENV);
+  gravar(ARQ_VIMEO_ENV, JSON.stringify(enviosVimeo, null, 1));
 }
 
 const SIGLAS = ['PT', 'EN', 'ES'];
@@ -367,6 +400,133 @@ async function verificarNoVimeo(chave) {
   salvarEnvios();
 }
 
+// ---------- áudios dublados no Vimeo ----------
+// O token do estúdio só lê as faixas de áudio; criar, finalizar e apagar exigem
+// o login do site. Quem faz essas três coisas é a extensão do Chrome
+// (estudio/extensao-vimeo): a cada minuto ela pede /api/audios/tarefas, faz
+// cada uma no Vimeo e devolve em /api/audios/resultado. O arquivo em si o
+// estúdio sobe direto do PC para o Google Cloud.
+// Por idioma: (sem registro) → criada → enviada → processando → pronta.
+// Ao ficar pronta, faixas antigas do mesmo idioma no vídeo são apagadas
+// (autorizado pelo Phelipe em 28/10/2026).
+const extensao = { contato: 0, aviso: null };
+const subindoAudio = new Set();
+const ESPERA_ERRO = 10 * 60 * 1000;
+
+// Faixas que o Claude subiu à mão em 28/10/2026, antes desta automação
+const AUDIOS_JA_ENVIADOS = {
+  'vimeo:1181299405': { PT: '2749f71d-e8df-4bb0-9e36-d6a6826ed661', ES: '8c4ceaa2-f54a-4376-be1d-c92e216124a6' },
+  'vimeo:1232765205': { PT: 'fd6b30e7-3f40-43f4-b91d-dfa41c57f647', EN: 'ea7a9a76-45fb-453a-b96e-3efd11b6de37' },
+  'vimeo:1131927494': { EN: '3524c958-0bdd-4784-bb37-19d0f9fcdbd9', ES: 'dce71fbf-ae5d-419e-b550-7cd6952b80b9' },
+  'vimeo:1131484389': { EN: '53c8a555-4c6d-4868-8d82-5c19eddcbac4', PT: '5e0d98a9-48e2-4ef1-9cfd-117c974aa523' },
+  'vimeo:1232765039': { EN: 'e5c07610-b421-4150-a751-505e29e74f05', ES: 'afc16d6f-081d-4b27-843d-9def56d875e6' },
+  'vimeo:1181299404': { PT: '612e2e41-c131-41e1-b64d-ea8789316dd1', ES: '689e35a8-e7af-4f03-986a-a632366cc7ef' },
+};
+for (const [chave, faixas] of Object.entries(AUDIOS_JA_ENVIADOS)) {
+  const reg = enviosVimeo[chave] = enviosVimeo[chave] || {};
+  reg.audios = reg.audios || {};
+  for (const [s, id] of Object.entries(faixas)) if (!reg.audios[s]) reg.audios[s] = { estado: 'pronta', faixa: id, antigas: [], quando: Date.now() };
+}
+// Envio do arquivo interrompido quando o estúdio desligou: cria a faixa de novo
+for (const reg of Object.values(enviosVimeo))
+  for (const a of Object.values(reg.audios || {}))
+    if (a.estado === 'criada') Object.assign(a, { estado: 'erro', erro: 'O estúdio foi desligado durante o envio.', quando: 0 });
+
+// Idiomas dublados de uma aula: os que não são o original e têm o MP3 pronto
+function dublagensDe(chave) {
+  const h = historico[chave];
+  if (!h || !h.destino || !h.idioma || !chave.startsWith('vimeo:')) return [];
+  return SIGLAS.filter(s => s.toLowerCase() !== h.idioma && fs.existsSync(path.join(h.destino, `${s}.mp3`)));
+}
+
+function audioDe(chave, s) {
+  const reg = enviosVimeo[chave] = enviosVimeo[chave] || {};
+  reg.audios = reg.audios || {};
+  return reg.audios[s];
+}
+
+// Pergunta ao Vimeo (pelo token) se as faixas finalizadas já foram processadas
+async function conferirAudios(token) {
+  for (const [chave, reg] of Object.entries(enviosVimeo)) {
+    const esperando = Object.entries(reg.audios || {}).filter(([, a]) => a.estado === 'processando');
+    if (!esperando.length) continue;
+    const { faixas } = await vimeo.audios(token, chave.slice('vimeo:'.length));
+    const it = estado.fila.find(i => i.chave === chave);
+    for (const [s, a] of esperando) {
+      const f = faixas.find(x => x.uri.endsWith('/' + a.faixa));
+      if (!f) Object.assign(a, { estado: 'erro', erro: 'A faixa sumiu do Vimeo.', quando: Date.now() });
+      else if (f.processado === 'complete') {
+        // As antigas do mesmo idioma só saem depois que a nova está pronta
+        a.antigas = faixas.filter(x => x.idioma === s.toLowerCase() && !x.uri.endsWith('/' + a.faixa)).map(x => x.uri);
+        Object.assign(a, { estado: 'pronta', quando: Date.now() });
+        if (it) addLog(it, `Áudio ${s} pronto no Vimeo`);
+      } else if (f.processado === 'error' || f.enviado === 'error') Object.assign(a, { estado: 'erro', erro: 'O Vimeo não conseguiu processar o áudio.', quando: Date.now() });
+      else if (Date.now() - a.quando > 30 * 60 * 1000) Object.assign(a, { estado: 'erro', erro: 'O Vimeo não terminou de processar em 30 minutos.', quando: Date.now() });
+    }
+  }
+  salvarEnvios();
+}
+
+// Lista o que a extensão precisa fazer agora no Vimeo
+async function tarefasAudio() {
+  const token = vimeo.lerToken(CONFIG.dados);
+  if (token) await conferirAudios(token).catch(e => { extensao.aviso = 'Conferência dos áudios falhou: ' + e.message; });
+  const tarefas = [];
+  let novas = 0;
+  for (const chave of Object.keys(historico)) {
+    if (!dentroDe(historico[chave].destino, estado.config.saida)) continue;
+    const video = chave.slice('vimeo:'.length);
+    for (const s of dublagensDe(chave)) {
+      const a = audioDe(chave, s);
+      const tentar = !a || (a.estado === 'erro' && (a.tentativas || 0) < 3 && Date.now() - a.quando > ESPERA_ERRO);
+      // Duas faixas novas por rodada: o arquivo sobe pelo PC, uma por vez
+      if (tentar && novas < 2) {
+        novas++;
+        tarefas.push({ id: `${chave}|${s}|criar`, tipo: 'criar', video, idioma: s.toLowerCase(), nome: NOME_LEGENDA[s],
+          tamanho: fs.statSync(path.join(historico[chave].destino, `${s}.mp3`)).size });
+      } else if (a && a.estado === 'enviada') tarefas.push({ id: `${chave}|${s}|completar`, tipo: 'completar', video, uid: a.uid });
+      else if (a && a.estado === 'pronta') for (const uri of a.antigas || []) tarefas.push({ id: `${chave}|${s}|apagar|${uri}`, tipo: 'apagar', uri });
+    }
+  }
+  return tarefas;
+}
+
+async function subirAudio(chave, s, a, link) {
+  const it = estado.fila.find(i => i.chave === chave);
+  subindoAudio.add(chave + s);
+  try {
+    const tam = await vimeo.enviarGcs(link, path.join(historico[chave].destino, `${s}.mp3`));
+    Object.assign(a, { estado: 'enviada', quando: Date.now() });
+    if (it) addLog(it, `Áudio ${s} enviado ao Vimeo (${(tam / 1048576).toFixed(0)} MB)`);
+  } catch (e) {
+    Object.assign(a, { estado: 'erro', erro: e.message, quando: Date.now() });
+    if (it) addLog(it, `Envio do áudio ${s} falhou: ${e.message}`);
+  }
+  subindoAudio.delete(chave + s);
+  salvarEnvios();
+}
+
+// O que a extensão fez no Vimeo
+function resultadoAudio({ id, ok, erro, faixa, uid, link }) {
+  const [chave, s, tipo, uri] = String(id).split('|');
+  const a = audioDe(chave, s);
+  if (!ok) {
+    if (tipo === 'apagar') { if (a) a.erroApagar = erro; }
+    else enviosVimeo[chave].audios[s] = { ...(a || {}), estado: 'erro', erro: erro || 'falhou', quando: Date.now(), tentativas: ((a && a.tentativas) || 0) + 1 };
+  } else if (tipo === 'criar') {
+    // Só sobe o arquivo para o Google Cloud do Vimeo, nunca para outro endereço
+    if (!/^https:\/\/storage\.googleapis\.com\//.test(link || '')) return;
+    const novo = enviosVimeo[chave].audios[s] = { estado: 'criada', faixa, uid, quando: Date.now(), tentativas: (a && a.tentativas) || 0 };
+    subirAudio(chave, s, novo, link);
+  } else if (tipo === 'completar' && a) Object.assign(a, { estado: 'processando', quando: Date.now() });
+  else if (tipo === 'apagar' && a) {
+    a.antigas = (a.antigas || []).filter(x => x !== uri);
+    const it = estado.fila.find(i => i.chave === chave);
+    if (it) addLog(it, `Áudio ${s} antigo apagado do Vimeo`);
+  }
+  salvarEnvios();
+}
+
 const dentroDe = (pasta, base) => path.resolve(pasta || '').toLowerCase().startsWith(path.resolve(base).toLowerCase() + path.sep);
 
 // Uma linha por aula da pasta de saída atual: o que foi gerado e o que já está no Vimeo
@@ -384,7 +544,12 @@ function conferencia() {
   }
   return [...linhas.values()].map(l => {
     const e = enviosVimeo[l.chave];
-    return { ...l, vimeo: l.chave.startsWith('vimeo:'), envio: e ? { legendas: e.legendas, erro: e.erro, quando: e.quando, automaticaAtiva: !!e.automaticaAtiva } : null,
+    const audios = {};
+    for (const s of dublagensDe(l.chave)) {
+      const a = e && e.audios && e.audios[s];
+      audios[s] = a ? { estado: subindoAudio.has(l.chave + s) ? 'subindo' : a.estado, erro: a.erro, antigas: (a.antigas || []).length } : { estado: 'pendente' };
+    }
+    return { ...l, vimeo: l.chave.startsWith('vimeo:'), audios, envio: e ? { legendas: e.legendas, erro: e.erro, quando: e.quando, automaticaAtiva: !!e.automaticaAtiva } : null,
       enviando: enviando === l.chave || filaEnvio.includes(l.chave) };
   }).sort((a, b) => String(a.titulo).localeCompare(String(b.titulo), 'pt', { numeric: true }));
 }
@@ -467,7 +632,18 @@ const servidor = http.createServer(async (req, res) => {
       return json(res, vs.map(v => ({ ...v, chave: chaveDe(v.origem) })));
     }
     if (p === '/api/historico') return json(res, historico);
-    if (p === '/api/conferencia') return json(res, { saida: estado.config.saida, linhas: conferencia() });
+    if (p === '/api/conferencia') return json(res, { saida: estado.config.saida, linhas: conferencia(), extensao });
+    if (p === '/api/audios/tarefas') {
+      extensao.contato = Date.now();
+      const aviso = url.searchParams.get('aviso');
+      extensao.aviso = aviso || null;
+      return json(res, aviso ? [] : await tarefasAudio());
+    }
+    if (req.method === 'POST' && p === '/api/audios/resultado') {
+      const { resultados = [] } = await lerCorpo(req);
+      for (const r of resultados) resultadoAudio(r);
+      return json(res, { ok: true });
+    }
     if (req.method === 'POST' && p === '/api/conferencia/enviar') {
       // Sem lista: envia tudo o que está pronto e ainda não foi enviado (ou falhou)
       const { chaves } = await lerCorpo(req);
@@ -557,7 +733,7 @@ const servidor = http.createServer(async (req, res) => {
       if (acao === 'tentar' && ['erro', 'cancelado', 'pronto'].includes(it.estado)) {
         // Refazer um vídeo pronto: ele sai do histórico
         if (historico[it.chave]) { delete historico[it.chave]; salvarHistorico(); }
-        Object.assign(it, { estado: 'aguardando', etapa: 'Na fila', progresso: 0, erro: null, arquivos: [] });
+        Object.assign(it, { estado: 'aguardando', etapa: 'Na fila', progresso: 0, erro: null, arquivos: [], tentativas: 0 });
         addLog(it, 'Voltou para a fila');
       } else if (acao === 'remover' && it.estado !== 'processando') {
         estado.fila = estado.fila.filter(i => i !== it);
@@ -593,6 +769,11 @@ servidor.on('error', e => {
   if (e.code === 'EADDRINUSE') { console.log(`O estúdio já está ligado em http://127.0.0.1:${PORTA}`); process.exit(0); }
   throw e;
 });
+// Um erro inesperado em qualquer parte não pode derrubar a fila inteira:
+// fica anotado no registro e o estúdio segue. Se mesmo assim ele cair ou
+// travar, o guardiao.js liga de novo.
+process.on('uncaughtException', e => console.error(new Date().toLocaleString('pt-BR'), 'Erro inesperado:', e.stack || e));
+process.on('unhandledRejection', e => console.error(new Date().toLocaleString('pt-BR'), 'Erro inesperado:', (e && e.stack) || e));
 servidor.listen(PORTA, '127.0.0.1', () => {
   console.log(`Estúdio v2 em http://127.0.0.1:${PORTA}`);
   estadoVimeo().catch(() => {});

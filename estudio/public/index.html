@@ -766,7 +766,9 @@
     const geradas = SIGLAS.filter(s => l.arquivos && l.arquivos[s].legenda);
     const arquivosOk = l.estado === 'pronto' && SIGLAS.every(s => l.arquivos[s].audio && l.arquivos[s].legenda);
     const legOk = geradas.length > 0 && geradas.every(s => leg[s] && leg[s].ok) && !l.envio.automaticaAtiva;
-    return { leg, completa: arquivosOk && (legOk || !l.vimeo) };
+    const audios = Object.entries(l.audios || {});
+    const audOk = audios.length > 0 && audios.every(([, a]) => a.estado === 'pronta' && !a.antigas);
+    return { leg, completa: arquivosOk && ((legOk && audOk) || !l.vimeo) };
   }
 
   function linhaConf(l) {
@@ -796,7 +798,15 @@
       if (!x) return pip('', `Legenda ${s}: ainda não enviada`);
       return x.ok ? pip('on', `Legenda ${s}: no Vimeo, ${x.falas} falas conferidas`) : pip('mal', `Legenda ${s}: no Vimeo só ${x.falasVimeo ?? 0} de ${x.falas} falas`);
     }).join('');
-    const aud = ['EN', 'ES'].map(s => `<span class="l">${s}</span>`).join('') + ['EN', 'ES'].map(s => pip('', `Áudio ${s}: envio ao Vimeo ainda não automatizado`)).join('');
+    const dub = Object.keys(l.audios || {});
+    const TXT_AUDIO = { pendente: 'aguardando a extensão do Chrome', criada: 'faixa criada, enviando o arquivo', subindo: 'enviando o arquivo',
+      enviada: 'arquivo enviado, finalizando', processando: 'o Vimeo está processando' };
+    const aud = dub.length ? dub.map(s => `<span class="l">${s}</span>`).join('') + dub.map(s => {
+      const a = l.audios[s];
+      if (a.estado === 'pronta') return a.antigas ? pip('vai', `Áudio ${s}: pronto; apagando a faixa antiga`) : pip('on', `Áudio ${s}: no Vimeo e processado`);
+      if (a.estado === 'erro') return pip('mal', `Áudio ${s}: ${a.erro || 'falhou'}`);
+      return pip(a.estado === 'pendente' ? '' : 'vai', `Áudio ${s}: ${TXT_AUDIO[a.estado] || a.estado}`);
+    }).join('') : '';
     const btn = l.estado === 'pronto' && l.vimeo ? `<button class="ico" data-enviar="${esc(l.chave)}" title="Enviar as legendas de novo" aria-label="Enviar as legendas de novo">${ico('upload')}</button>` : '';
     return `<div class="conf">${selo}<div class="titulo"><strong title="${esc(l.origem)}">${esc(l.titulo)}</strong><div class="meta ${l.estado === 'erro' || (l.envio && l.envio.erro) ? 'erro' : ''}">${esc(meta)}</div></div>
       <div class="tres">${arq}</div><div class="tres">${vim}</div><div class="tres dois">${aud}</div><div class="acoes-l">${btn}</div></div>`;
@@ -808,7 +818,9 @@
       const d = await api('/api/conferencia');
       const linhas = d.linhas.filter(l => filtro === 'todas' || (filtro === 'completas') === situacao(l).completa);
       const prontas = d.linhas.filter(l => l.estado === 'pronto').length, completas = d.linhas.filter(l => situacao(l).completa).length;
-      $('contagem').innerHTML = `<span><b>${prontas}</b> de ${d.linhas.length} processadas</span><span><b>${completas}</b> completas</span>`;
+      const ext = d.extensao || {};
+      const extTxt = ext.aviso ? `Áudios: ${ext.aviso}` : Date.now() - (ext.contato || 0) < 3 * 60000 ? 'Áudios: extensão do Chrome ligada' : 'Áudios: extensão do Chrome sem contato (Chrome fechado?)';
+      $('contagem').innerHTML = `<span><b>${prontas}</b> de ${d.linhas.length} processadas</span><span><b>${completas}</b> completas</span><span title="Quem cria as faixas de áudio no Vimeo é a extensão do Chrome">${esc(extTxt)}</span>`;
       const chave = JSON.stringify([linhas, filtro]);
       if (chave !== confUltimo) {
         confUltimo = chave;

@@ -158,4 +158,24 @@ async function desligarAutomaticas(token, id) {
   return n;
 }
 
-module.exports = { lerToken, idDoLink, info, baixar, conta, listarPastas, pastaDoLink, videosDe, legendas, enviarLegenda, desligarAutomaticas, contarFalas };
+// Faixas de áudio por idioma da versão atual do vídeo. O token só LÊ estas
+// faixas: criar, finalizar e apagar exigem o login do site, e quem faz isso é
+// a extensão do Chrome (estudio/extensao-vimeo). Ver CLAUDE.md.
+async function audios(token, id) {
+  const v = await chamar(token, `/videos/${id}?fields=metadata.connections.versions.current_uri`);
+  const versao = v.metadata.connections.versions.current_uri;
+  const r = await chamar(token, `${versao}/audiotracks?per_page=100&fields=uri,language.code,active,upload.status,transcode.status`);
+  return { versao, faixas: (r.data || []).map(a => ({ uri: a.uri, idioma: a.language && a.language.code, ativa: a.active,
+    enviado: a.upload && a.upload.status, processado: a.transcode && a.transcode.status })) };
+}
+
+// Sobe o arquivo de uma vez no link do Google Cloud que o Vimeo deu ao criar a faixa
+async function enviarGcs(link, arquivo, mime = 'audio/mpeg') {
+  const dados = fs.readFileSync(arquivo);
+  const r = await fetch(link, { method: 'PUT', body: dados,
+    headers: { 'Content-Type': mime, 'Content-Length': String(dados.length), 'Content-Range': `bytes 0-${dados.length - 1}/${dados.length}` } });
+  if (!r.ok) throw new Error(`O Google Cloud recusou o áudio (HTTP ${r.status}).`);
+  return dados.length;
+}
+
+module.exports = { lerToken, idDoLink, info, baixar, conta, listarPastas, pastaDoLink, videosDe, legendas, enviarLegenda, desligarAutomaticas, contarFalas, audios, enviarGcs };
